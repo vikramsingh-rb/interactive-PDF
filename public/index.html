@@ -16,8 +16,8 @@
   <main class="home">
     <section class="hero">
       <div>
-        <h1>Bring your PDF to life.</h1>
-        <p class="lead">Upload a PDF, swap any image for a playable video, then share it with an open or password-protected link.</p>
+        <h1 id="heroTitle">Bring your PDF to life.</h1>
+        <p class="lead" id="heroLead">Upload a PDF, swap any image for a playable video, then share it with an open or password-protected link.</p>
       </div>
     </section>
 
@@ -32,12 +32,12 @@
       <span class="progress hidden" id="prog"><span></span></span>
     </label>
 
-    <p class="readonly hidden" id="readonly">This online copy is view-only. Open a share link to view a document, or run the app on your computer to create and edit PDFs.</p>
 
     <section class="docs hidden" id="docs">
       <div class="docs-head"><h2>Your PDFs</h2><span class="muted" id="docCount"></span></div>
       <div class="doc-grid" id="docGrid"></div>
     </section>
+    <p class="readonly hidden" id="readonly">This is the published, view-only site. To upload or edit PDFs, run the app on your computer (<code>npm start</code>), then push to GitHub to update this site.</p>
   </main>
 
   <script type="module" src="/js/home.js"></script>

@@ -36,11 +36,7 @@ const keyHeader = (d) => ({ 'x-edit-key': d.editKey || '' });
 
 async function loadDocs() {
   const status = await fetch('/api/status').then((r) => r.json()).catch(() => ({}));
-  if (status.readOnly) {
-    drop.classList.add('hidden');
-    $('#readonly').classList.remove('hidden');
-    return;
-  }
+  if (status.readOnly) return loadShared();
   if (status.owner) {
     // On the computer running the app: every document on this server
     docs = await fetch('/api/docs').then((r) => r.json());
@@ -131,6 +127,57 @@ async function makeMissingThumbs() {
       render();
     } catch { /* keep the placeholder */ }
   }
+}
+
+// ---------- view-only site (e.g. Vercel): list every shared PDF ----------
+let shared = [];
+async function loadShared() {
+  drop.classList.add('hidden');
+  $('#readonly').classList.remove('hidden');
+  document.body.classList.add('view-only');
+  $('#heroTitle').textContent = 'Interactive PDFs';
+  $('#heroLead').textContent = 'Open a document to view it: videos play right inside the slides. You can also download each one as a PDF.';
+  document.querySelector('.docs-head h2').textContent = 'All PDFs';
+  shared = await fetch('/api/shared').then((r) => (r.ok ? r.json() : []));
+  $('#docs').classList.toggle('hidden', !shared.length);
+  $('#docCount').textContent = plural(shared.length, 'document');
+  $('#docGrid').innerHTML = shared.map((d, i) => `
+    <article class="doc-card" data-i="${i}">
+      <a class="doc-thumb" href="${d.link.url}" aria-label="Open ${esc(d.name)}">
+        ${d.thumb ? `<img src="${d.thumb}" alt="">` : `<span class="ph">${d.link.type === 'private' ? icon.lock : icon.video}</span>`}
+        ${d.videos ? `<span class="badge">${icon.video}${d.videos}</span>` : ''}
+      </a>
+      <div class="doc-body">
+        <a class="doc-title" href="${d.link.url}" title="${esc(d.name)}">${esc(d.name)}</a>
+        <div class="doc-meta">${[d.pages && plural(d.pages, 'slide'), plural(d.videos, 'video')].filter(Boolean).join(' · ')}</div>
+        <div class="doc-meta">${new Date(d.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} ·
+          <span class="tag ${d.link.type}">${d.link.type === 'private' ? icon.lock + 'Password' : icon.globe + 'Public'}</span></div>
+      </div>
+      <div class="doc-actions">
+        <a class="btn sm" href="${d.link.url}">Open</a>
+        <span class="spacer"></span>
+        <button class="icon-btn" data-a="copy" title="Copy share link">${icon.copy}</button>
+        ${d.link.type === 'public' ? `<button class="icon-btn" data-a="download" title="Download PDF">${icon.download}</button>` : ''}
+      </div>
+    </article>`).join('');
+  $('#docGrid').onclick = async (e) => {
+    const b = e.target.closest('button[data-a]');
+    if (!b) return;
+    const d = shared[+b.closest('.doc-card').dataset.i];
+    if (b.dataset.a === 'copy') { await copyText(location.origin + d.link.url); toast('Link copied'); }
+    if (b.dataset.a === 'download') withDownloadButton(b, async (progress) => {
+      const [{ loadPdf }, { buildInteractivePdf, saveFile, pdfFileName }] = await Promise.all([import('/js/slides.js'), import('/js/export.js')]);
+      const api = `/api/view/${d.link.token}`;
+      const info = await fetch(api).then((r) => r.json());
+      const pdf = await loadPdf(`${api}/pdf`);
+      const bytes = await buildInteractivePdf({
+        pdf, overlays: info.overlays, onProgress: progress,
+        videoUrl: (f) => `${api}/video/${f}`, linkFor: (n) => `${location.origin}${d.link.url}#${n}`,
+      });
+      saveFile(bytes, pdfFileName(d.name));
+      toast('PDF downloaded');
+    });
+  };
 }
 
 loadDocs().catch((e) => toast(e.message));

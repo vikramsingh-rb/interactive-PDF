@@ -212,6 +212,27 @@ app.post('/api/view/:token/unlock', (req, res) => {
   if (!checkPw(String(req.body?.password || ''), link.pw)) return res.status(401).json({ error: 'Wrong password, try again.' });
   res.json({ access: accessToken(link.token) });
 });
+// View-only site (e.g. Vercel): the home page lists every document that has a share link.
+// Each entry points at its share link; private ones still need their password to open.
+app.get('/api/shared', (req, res) => {
+  if (!READ_ONLY) return res.status(404).json({ error: 'Not available' });
+  const list = [];
+  for (const d of Object.values(db.docs).sort((a, b) => b.createdAt - a.createdAt)) {
+    const links = Object.values(db.links).filter((l) => l.docId === d.id).sort((a, b) => b.createdAt - a.createdAt);
+    const link = links.find((l) => l.type === 'public') || links[0];
+    if (!link) continue; // never shared: stays hidden
+    list.push({
+      name: d.name, createdAt: d.createdAt, pages: d.pages || null, videos: d.overlays.length,
+      link: linkInfo(link), thumb: link.type === 'public' && d.hasThumb ? `/api/view/${link.token}/thumb` : null,
+    });
+  }
+  res.json(list);
+});
+app.get('/api/view/:token/thumb', viewer, (req, res) => {
+  if (!req.doc.hasThumb) return res.status(404).end();
+  res.sendFile(path.join(FILES, req.doc.id, 'thumb.jpg'));
+});
+
 app.get('/api/view/:token', viewer, (req, res) => res.json({ ...publicDoc(req.doc), label: req.link.label }));
 app.get('/api/view/:token/pdf', viewer, (req, res) => sendChunk(req, res, path.join(FILES, req.doc.id, 'document.pdf'), 'application/pdf'));
 app.get('/api/view/:token/video/:file', viewer, (req, res) => sendVideo(req, res, req.doc, req.params.file));

@@ -87,7 +87,9 @@ input { font: inherit; }
 .drop:not(.compact) .drop-btn { display: none; }
 .progress { height: 6px; background: #eee; border-radius: 99px; overflow: hidden; display: block; }
 .progress > * { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
-.readonly { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; color: var(--muted); }
+.readonly { margin-top: 40px; color: var(--muted); font-size: 13px; text-align: center; }
+.readonly code { background: #ebeae6; padding: 1px 6px; border-radius: 6px; font-size: 12px; }
+.view-only .docs { margin-top: 8px; }
 
 .docs { margin-top: 40px; }
 .docs-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 16px; }
