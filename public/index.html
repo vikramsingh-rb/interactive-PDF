@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Interactive PDF</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="topbar"><a class="brand" href="/"><span class="logo" id="logo"></span>Interactive PDF</a></div>
+  <main class="home">
+    <h1>Bring your PDF to life.</h1>
+    <p class="lead">Upload a PDF, swap any image for a playable video, then share it with an open or password-protected link.</p>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+      <span id="upIcon"></span>
+      <div class="big" id="dropTitle">Drop your PDF here, or click to browse</div>
+      <div class="small">PDF up to 100 MB</div>
+      <div class="progress hidden" id="prog"><div></div></div>
+    </label>
+    <section class="docs hidden" id="docs"><h2>Your documents</h2><div id="docList"></div></section>
+  </main>
+  <script type="module">
+    import { icon, esc, myDocs, rememberDoc, uploadWithProgress, toast } from '/js/common.js';
+    document.getElementById('logo').innerHTML = icon.logo;
+    document.getElementById('upIcon').innerHTML = icon.upload;
+    const drop = document.getElementById('drop'), input = document.getElementById('file');
+    const prog = document.getElementById('prog'), title = document.getElementById('dropTitle');
+
+    async function send(file) {
+      if (!file) return;
+      if (!/\.pdf$/i.test(file.name)) return toast('Please choose a PDF file');
+      const form = new FormData(); form.append('pdf', file);
+      prog.classList.remove('hidden'); title.textContent = `Uploading ${file.name}…`;
+      try {
+        const res = await uploadWithProgress('/api/docs', form, {}, (p) => (prog.firstElementChild.style.width = `${p * 100}%`));
+        rememberDoc({ id: res.id, editKey: res.editKey, name: file.name.replace(/\.pdf$/i, ''), createdAt: Date.now() });
+        location.href = `/edit/${res.id}`;
+      } catch (e) { toast(e.message); title.textContent = 'Drop your PDF here, or click to browse'; prog.classList.add('hidden'); }
+    }
+    input.onchange = () => send(input.files[0]);
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+    drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); send(e.dataTransfer.files[0]); };
+
+    const docs = myDocs();
+    if (docs.length) {
+      document.getElementById('docs').classList.remove('hidden');
+      document.getElementById('docList').innerHTML = docs.map((d) => `
+        <a class="doc-row" href="/edit/${d.id}">${icon.video}<b>${esc(d.name)}</b>
+        <span class="when">${new Date(d.createdAt).toLocaleDateString()}</span></a>`).join('');
+      document.querySelectorAll('.doc-row svg').forEach((s) => (s.style.cssText = 'width:18px;color:#ff4d2e'));
+    }
+  </script>
+</body>
+</html>

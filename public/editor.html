@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Edit · Interactive PDF</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="topbar">
+    <a class="brand" href="/"><span class="logo"><span data-icon="logo"></span></span></a>
+    <span class="doc-name" id="docName">Loading…</span>
+    <span class="spacer"></span>
+    <button class="btn" id="previewBtn"><span data-icon="eye"></span>Preview</button>
+    <div class="split">
+      <button class="btn primary" id="copyBtn"><span data-icon="pin"></span>Copy share link</button>
+      <button class="btn primary chev" id="chevBtn" aria-label="Share options"><span data-icon="chev"></span></button>
+      <div class="dropdown hidden" id="shareMenu"></div>
+    </div>
+  </div>
+
+  <div class="editor">
+    <aside class="rail" id="rail"></aside>
+    <section class="stage" id="stage">
+      <div class="toolbar">
+        <span id="hint">Click an image on the slide to replace it with a video</span>
+        <button class="btn sm" id="drawBtn"><span data-icon="square"></span>Draw video area</button>
+      </div>
+      <div id="slideHost"></div>
+    </section>
+  </div>
+
+  <input type="file" id="videoInput" accept="video/mp4,video/webm,.mp4,.webm" hidden>
+
+  <div class="modal-bg hidden" id="linksModal">
+    <div class="modal" role="dialog" aria-labelledby="mTitle">
+      <header><h3 id="mTitle">Share links</h3><button class="icon-btn" id="mClose" aria-label="Close"><span data-icon="x"></span></button></header>
+      <div class="body">
+        <h4>Create a new link</h4>
+        <form id="linkForm">
+          <div class="seg" style="margin-bottom:14px">
+            <label><input type="radio" name="type" value="public" checked><span><b>Public</b><small>Anyone with the link can view</small></span></label>
+            <label><input type="radio" name="type" value="private"><span><b>Private</b><small>Viewers need a password</small></span></label>
+          </div>
+          <div class="field"><label for="lLabel">Name or recipient <span style="color:var(--muted);font-weight:400">(optional)</span></label>
+            <input type="text" id="lLabel" placeholder="e.g. Jane Doe, or Website"></div>
+          <div class="field hidden" id="pwField"><label for="lPw">Password</label>
+            <input type="password" id="lPw" placeholder="At least 4 characters" autocomplete="new-password"></div>
+          <div class="err hidden" id="lErr"></div>
+          <button class="btn primary" type="submit">Create &amp; copy link</button>
+        </form>
+        <h4>Your links</h4>
+        <div id="linkList"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/editor.js"></script>
+</body>
+</html>

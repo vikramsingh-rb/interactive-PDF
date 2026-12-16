@@ -1,0 +1,5 @@
+node_modules/
+.DS_Store
+.claude/
+# Server signing secret: regenerated automatically on first run, never commit it
+data/secret
