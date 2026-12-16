@@ -11,13 +11,32 @@ const DATA = path.join(__dirname, 'data');
 const FILES = path.join(DATA, 'files');
 const DB_FILE = path.join(DATA, 'db.json');
 const SECRET_FILE = path.join(DATA, 'secret');
-fs.mkdirSync(FILES, { recursive: true });
-
-if (!fs.existsSync(SECRET_FILE)) fs.writeFileSync(SECRET_FILE, crypto.randomBytes(32).toString('hex'));
-const SECRET = fs.readFileSync(SECRET_FILE, 'utf8');
+// Hosts like Vercel have a read-only disk: the app then runs as a view-only copy of what is in data/.
+let READ_ONLY = false;
+try {
+  fs.mkdirSync(FILES, { recursive: true });
+  fs.accessSync(DATA, fs.constants.W_OK);
+  fs.writeFileSync(path.join(DATA, '.write-test'), '');
+  fs.rmSync(path.join(DATA, '.write-test'));
+} catch { READ_ONLY = true; }
 
 // ---------- tiny JSON "database" ----------
 let db = fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) : { docs: {}, links: {} };
+
+// Secret used to sign private-link access. Set APP_SECRET on your host; otherwise it is kept in data/secret,
+// or (read-only host without APP_SECRET) derived from the saved data so every server instance agrees.
+function loadSecret() {
+  if (process.env.APP_SECRET) return process.env.APP_SECRET;
+  if (fs.existsSync(SECRET_FILE)) return fs.readFileSync(SECRET_FILE, 'utf8');
+  if (!READ_ONLY) {
+    const s = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SECRET_FILE, s);
+    return s;
+  }
+  console.warn('APP_SECRET is not set: private links use a fallback secret. Set APP_SECRET in your host settings.');
+  return crypto.createHash('sha256').update('ipdf-fallback:' + Object.values(db.docs).map((d) => d.editKey).join(',')).digest('hex');
+}
+const SECRET = loadSecret();
 const save = () => fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
 const id = (n = 9) => crypto.randomBytes(n).toString('base64url');
 
@@ -29,8 +48,15 @@ const accessToken = (linkToken) => crypto.createHmac('sha256', SECRET).update('v
 
 const app = express();
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
-app.use('/pdfjs', express.static(path.join(__dirname, 'node_modules/pdfjs-dist/build')));
+app.use(express.static(path.join(__dirname, 'public'))); // includes /pdfjs (copied from pdfjs-dist)
+
+app.get('/api/status', (req, res) => res.json({ readOnly: READ_ONLY }));
+// On a read-only host, refuse changes with a clear message (viewing and password unlock still work).
+app.use('/api', (req, res, next) => {
+  if (READ_ONLY && req.method !== 'GET' && !req.path.endsWith('/unlock'))
+    return res.status(503).json({ error: 'This online copy is view-only. Edit on your computer (npm start), then push to GitHub to update it.' });
+  next();
+});
 
 // ---------- uploads ----------
 const upload = (field, exts, maxMb) => multer({
@@ -76,8 +102,8 @@ app.get('/api/docs/:id', editor, (req, res) => {
   res.json({ ...publicDoc(req.doc), links });
 });
 
-app.get('/api/docs/:id/pdf', editor, (req, res) => res.sendFile(path.join(FILES, req.doc.id, 'document.pdf')));
-app.get('/api/docs/:id/video/:file', editor, (req, res) => sendVideo(req.doc, req.params.file, res));
+app.get('/api/docs/:id/pdf', editor, (req, res) => sendChunk(req, res, path.join(FILES, req.doc.id, 'document.pdf'), 'application/pdf'));
+app.get('/api/docs/:id/video/:file', editor, (req, res) => sendVideo(req, res, req.doc, req.params.file));
 
 // Add a video over a region of a page. Region is stored as fractions (0..1) of the page size.
 app.post('/api/docs/:id/overlays', editor, upload('video', ['.mp4', '.webm'], 500), (req, res) => {
@@ -157,12 +183,37 @@ app.post('/api/view/:token/unlock', (req, res) => {
   res.json({ access: accessToken(link.token) });
 });
 app.get('/api/view/:token', viewer, (req, res) => res.json({ ...publicDoc(req.doc), label: req.link.label }));
-app.get('/api/view/:token/pdf', viewer, (req, res) => res.sendFile(path.join(FILES, req.doc.id, 'document.pdf')));
-app.get('/api/view/:token/video/:file', viewer, (req, res) => sendVideo(req.doc, req.params.file, res));
+app.get('/api/view/:token/pdf', viewer, (req, res) => sendChunk(req, res, path.join(FILES, req.doc.id, 'document.pdf'), 'application/pdf'));
+app.get('/api/view/:token/video/:file', viewer, (req, res) => sendVideo(req, res, req.doc, req.params.file));
 
-function sendVideo(doc, file, res) {
-  if (!doc.overlays.some((o) => o.file === file)) return res.status(404).end();
-  res.sendFile(path.join(FILES, doc.id, file)); // supports Range requests for seeking
+function sendVideo(req, res, doc, file) {
+  const ov = doc.overlays.find((o) => o.file === file);
+  if (!ov) return res.status(404).end();
+  sendChunk(req, res, path.join(FILES, doc.id, file), ov.mime);
+}
+
+// Serves a file in pieces of at most 4 MB per request (Range requests), so it stays under
+// serverless response limits (Vercel: 4.5 MB). Browsers fetch video in ranges anyway; the
+// PDF is fetched in chunks by the page (see public/js/slides.js).
+const CHUNK = 4 * 1024 * 1024;
+function sendChunk(req, res, file, type) {
+  let size;
+  try { size = fs.statSync(file).size; } catch { return res.status(404).end(); }
+  res.set({ 'Accept-Ranges': 'bytes', 'Content-Type': type, 'Cache-Control': 'private, max-age=3600' });
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (!m) {
+    if (size <= CHUNK) { res.set('Content-Length', size); return fs.createReadStream(file).pipe(res); }
+    // Too big for one response: send the first piece; the client asks for the rest by Range.
+    res.status(206).set({ 'Content-Range': `bytes 0-${CHUNK - 1}/${size}`, 'Content-Length': CHUNK });
+    return fs.createReadStream(file, { start: 0, end: CHUNK - 1 }).pipe(res);
+  }
+  let start = m[1] === '' ? Math.max(0, size - Number(m[2])) : Number(m[1]);
+  let end = m[1] !== '' && m[2] !== '' ? Number(m[2]) : size - 1;
+  if (start >= size || start > end) return res.status(416).set('Content-Range', `bytes */${size}`).end();
+  end = Math.min(end, size - 1, start + CHUNK - 1);
+  res.status(206).set({ 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(file, { start, end }).pipe(res);
 }
 
 app.use((err, req, res, next) => {

@@ -2,8 +2,30 @@
 import * as pdfjsLib from '/pdfjs/pdf.min.mjs';
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
 
-export function loadPdf(url) {
-  return pdfjsLib.getDocument({ url }).promise;
+// Downloads the PDF in 4 MB pieces (the server never sends more per request, which keeps
+// large PDFs working on serverless hosts), then hands the whole file to pdf.js.
+const CHUNK = 4 * 1024 * 1024;
+async function getRange(url, start, end) {
+  const r = await fetch(url, { headers: { Range: `bytes=${start}-${end}` } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Could not load the PDF (${r.status})`);
+  return r;
+}
+export async function loadPdf(url) {
+  const first = await getRange(url, 0, CHUNK - 1);
+  const total = Number((first.headers.get('content-range') || '').split('/')[1]) || 0;
+  const head = new Uint8Array(await first.arrayBuffer());
+  let data = head;
+  if (first.status === 206 && total > head.length) {
+    data = new Uint8Array(total);
+    data.set(head, 0);
+    const starts = [];
+    for (let s = head.length; s < total; s += CHUNK) starts.push(s);
+    await Promise.all(starts.map(async (s) => {
+      const r = await getRange(url, s, Math.min(total, s + CHUNK) - 1);
+      data.set(new Uint8Array(await r.arrayBuffer()), s);
+    }));
+  }
+  return pdfjsLib.getDocument({ data }).promise;
 }
 
 // Renders a page into `canvas` so it is sharp at `cssWidth` pixels wide.

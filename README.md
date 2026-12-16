@@ -39,3 +39,10 @@ Then open http://localhost:3000
 ## Saved document
 
 `data/` holds the edited document exactly as it was saved (the PDF, its 9 videos and their positions in `data/db.json`, plus its share link). Run `npm install && npm start` and it loads as it was edited. `data/secret` is not stored in git; a new one is created on first run, so viewers of private links just enter the password again.
+
+## Hosting on Vercel
+
+Vercel's servers can't save files, so the online copy is **view-only**: share links, the viewer and password-protected links work, but uploading or editing is refused with a message. To change the document, edit on your computer (`npm start`), commit the updated `data/` folder and push; Vercel redeploys automatically.
+
+- Set an environment variable **`APP_SECRET`** (any long random text) in Vercel → Project → Settings → Environment Variables. It signs access to private links.
+- PDFs and videos are sent in pieces of at most 4 MB per request, which keeps large files within Vercel's response limit.
