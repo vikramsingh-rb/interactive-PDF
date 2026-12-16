@@ -1,6 +1,7 @@
 import { loadPdf, renderPage, pageAspect, placeBox } from '/js/slides.js';
 import { createPlayer } from '/js/player.js';
-import { icon, esc, editKeyFor } from '/js/common.js';
+import { icon, esc, editKeyFor, toast, linkForDownload, withDownloadButton } from '/js/common.js';
+import { buildInteractivePdf, saveFile, pdfFileName } from '/js/export.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -61,14 +62,17 @@ function showGate(label, error = '') {
   };
 }
 
-let pages = [], overlays = [], slides = [];
+let pages = [], overlays = [], slides = [], pdf = null, docInfo = null;
 
 async function open(doc) {
   $('#docName').textContent = doc.name + (isPreview ? ' — preview' : '');
   document.title = doc.name;
   overlays = doc.overlays;
   $('#slideHost').innerHTML = '<p class="notice">Loading…</p>';
-  const pdf = await loadPdf(src.pdf);
+  docInfo = doc;
+  pdf = await loadPdf(src.pdf);
+  $('#downloadBtn').innerHTML = `${icon.download}Download PDF`;
+  $('#downloadBtn').classList.remove('hidden');
   for (let i = 1; i <= pdf.numPages; i++) pages.push(await pdf.getPage(i));
   build();
   const fromHash = parseInt(location.hash.slice(1), 10);
@@ -162,6 +166,17 @@ window.addEventListener('resize', () => {
     sizeSlides();
     slides[current - 1]?.el.scrollIntoView({ block: 'start' });
   }, 200);
+});
+
+// Download a PDF whose video spots open this document's online player
+$('#downloadBtn').onclick = () => withDownloadButton($('#downloadBtn'), async (progress) => {
+  const base = isPreview ? (linkForDownload(docInfo.links) && location.origin + linkForDownload(docInfo.links).url)
+    : location.origin + location.pathname;
+  const bytes = await buildInteractivePdf({
+    pdf, overlays, videoUrl: src.video, onProgress: progress, linkFor: (n) => (base ? `${base}#${n}` : null),
+  });
+  saveFile(bytes, pdfFileName(docInfo.name));
+  toast('PDF downloaded');
 });
 
 start().catch((e) => notice(e.message));

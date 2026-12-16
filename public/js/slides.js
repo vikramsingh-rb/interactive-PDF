@@ -25,7 +25,9 @@ export async function loadPdf(url) {
       data.set(new Uint8Array(await r.arrayBuffer()), s);
     }));
   }
-  return pdfjsLib.getDocument({ data }).promise;
+  const doc = await pdfjsLib.getDocument({ data: data.slice() }).promise; // pdf.js takes ownership of its copy
+  doc.ipdfBytes = data; // original bytes, kept for "Download PDF"
+  return doc;
 }
 
 // Renders a page into `canvas` so it is sharp at `cssWidth` pixels wide.
@@ -95,4 +97,13 @@ export const pct = (v) => `${(v * 100).toFixed(4)}%`;
 export function placeBox(el, box) {
   el.style.left = pct(box.x); el.style.top = pct(box.y);
   el.style.width = pct(box.w); el.style.height = pct(box.h);
+}
+
+// Renders slide 1 as a small JPEG and stores it on the server for the home page.
+export async function saveThumbnail(pdf, docId, headers = {}) {
+  const page = await pdf.getPage(1);
+  const canvas = document.createElement('canvas');
+  await renderPage(page, canvas, 480 / Math.min(window.devicePixelRatio || 1, 2.5));
+  const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.8));
+  await fetch(`/api/docs/${docId}/thumb?pages=${pdf.numPages}`, { method: 'POST', headers: { ...headers, 'content-type': 'image/jpeg' }, body: blob });
 }

@@ -1,6 +1,7 @@
-import { loadPdf, renderPage, pageAspect, findImages, placeBox } from '/js/slides.js';
+import { loadPdf, renderPage, pageAspect, findImages, placeBox, saveThumbnail } from '/js/slides.js';
 import { createPlayer, pauseAll } from '/js/player.js';
-import { icon, esc, toast, copyText, rememberDoc, editKeyFor, uploadWithProgress } from '/js/common.js';
+import { icon, esc, toast, copyText, rememberDoc, editKeyFor, uploadWithProgress, linkForDownload, withDownloadButton } from '/js/common.js';
+import { buildInteractivePdf, saveFile, pdfFileName } from '/js/export.js';
 
 const $ = (s) => document.querySelector(s);
 document.querySelectorAll('[data-icon]').forEach((el) => (el.outerHTML = icon[el.dataset.icon]));
@@ -193,6 +194,24 @@ window.addEventListener('resize', () => {
 
 $('#previewBtn').onclick = () => window.open(`/preview/${docId}`, '_blank');
 
+// ---------- download PDF ----------
+$('#downloadBtn').onclick = () => {
+  if (!pdf) return;
+  const link = linkForDownload(doc.links);
+  if (doc.overlays.length && !link) {
+    toast('Create a share link first: the videos in the PDF open through it');
+    return openModal();
+  }
+  withDownloadButton($('#downloadBtn'), async (progress) => {
+    const bytes = await buildInteractivePdf({
+      pdf, overlays: doc.overlays, videoUrl, onProgress: progress,
+      linkFor: (n) => `${location.origin}${link.url}#${n}`,
+    });
+    saveFile(bytes, pdfFileName(doc.name));
+    toast('PDF downloaded');
+  });
+};
+
 // ---------- share links ----------
 const fullUrl = (l) => location.origin + l.url;
 const sorted = () => [...doc.links].sort((a, b) => b.createdAt - a.createdAt);
@@ -294,6 +313,7 @@ async function init() {
     for (let i = 1; i <= pdf.numPages; i++) pages.push(await pdf.getPage(i));
     buildRail();
     show(1);
+    if (!doc.hasThumb || doc.pages !== pdf.numPages) saveThumbnail(pdf, docId, H).catch(() => {});
   } catch (e) {
     $('#docName').textContent = '';
     $('#slideHost').innerHTML = `<p style="color:var(--muted)">${esc(e.message)}. You can only edit documents uploaded from this browser.</p>`;

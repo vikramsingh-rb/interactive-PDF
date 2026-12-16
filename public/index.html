@@ -7,50 +7,39 @@
   <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body>
-  <div class="topbar"><a class="brand" href="/"><span class="logo" id="logo"></span>Interactive PDF</a></div>
+  <div class="topbar">
+    <a class="brand" href="/"><span class="logo" id="logo"></span>Interactive PDF</a>
+    <span class="spacer"></span>
+    <button class="btn primary hidden" id="newBtn"></button>
+  </div>
+
   <main class="home">
-    <h1>Bring your PDF to life.</h1>
-    <p class="lead">Upload a PDF, swap any image for a playable video, then share it with an open or password-protected link.</p>
+    <section class="hero">
+      <div>
+        <h1>Bring your PDF to life.</h1>
+        <p class="lead">Upload a PDF, swap any image for a playable video, then share it with an open or password-protected link.</p>
+      </div>
+    </section>
+
     <label class="drop" id="drop">
       <input type="file" id="file" accept="application/pdf,.pdf" hidden>
-      <span id="upIcon"></span>
-      <div class="big" id="dropTitle">Drop your PDF here, or click to browse</div>
-      <div class="small">PDF up to 100 MB</div>
-      <div class="progress hidden" id="prog"><div></div></div>
+      <span class="drop-icon" id="upIcon"></span>
+      <span class="drop-text">
+        <span class="big" id="dropTitle">Drop your PDF here, or click to browse</span>
+        <span class="small">PDF up to 100 MB · you'll go straight to the editor</span>
+      </span>
+      <span class="btn primary drop-btn">Choose PDF</span>
+      <span class="progress hidden" id="prog"><span></span></span>
     </label>
-    <section class="docs hidden" id="docs"><h2>Your documents</h2><div id="docList"></div></section>
+
+    <p class="readonly hidden" id="readonly">This online copy is view-only. Open a share link to view a document, or run the app on your computer to create and edit PDFs.</p>
+
+    <section class="docs hidden" id="docs">
+      <div class="docs-head"><h2>Your PDFs</h2><span class="muted" id="docCount"></span></div>
+      <div class="doc-grid" id="docGrid"></div>
+    </section>
   </main>
-  <script type="module">
-    import { icon, esc, myDocs, rememberDoc, uploadWithProgress, toast } from '/js/common.js';
-    document.getElementById('logo').innerHTML = icon.logo;
-    document.getElementById('upIcon').innerHTML = icon.upload;
-    const drop = document.getElementById('drop'), input = document.getElementById('file');
-    const prog = document.getElementById('prog'), title = document.getElementById('dropTitle');
 
-    async function send(file) {
-      if (!file) return;
-      if (!/\.pdf$/i.test(file.name)) return toast('Please choose a PDF file');
-      const form = new FormData(); form.append('pdf', file);
-      prog.classList.remove('hidden'); title.textContent = `Uploading ${file.name}…`;
-      try {
-        const res = await uploadWithProgress('/api/docs', form, {}, (p) => (prog.firstElementChild.style.width = `${p * 100}%`));
-        rememberDoc({ id: res.id, editKey: res.editKey, name: file.name.replace(/\.pdf$/i, ''), createdAt: Date.now() });
-        location.href = `/edit/${res.id}`;
-      } catch (e) { toast(e.message); title.textContent = 'Drop your PDF here, or click to browse'; prog.classList.add('hidden'); }
-    }
-    input.onchange = () => send(input.files[0]);
-    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
-    drop.ondragleave = () => drop.classList.remove('over');
-    drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); send(e.dataTransfer.files[0]); };
-
-    const docs = myDocs();
-    if (docs.length) {
-      document.getElementById('docs').classList.remove('hidden');
-      document.getElementById('docList').innerHTML = docs.map((d) => `
-        <a class="doc-row" href="/edit/${d.id}">${icon.video}<b>${esc(d.name)}</b>
-        <span class="when">${new Date(d.createdAt).toLocaleDateString()}</span></a>`).join('');
-      document.querySelectorAll('.doc-row svg').forEach((s) => (s.style.cssText = 'width:18px;color:#ff4d2e'));
-    }
-  </script>
+  <script type="module" src="/js/home.js"></script>
 </body>
 </html>

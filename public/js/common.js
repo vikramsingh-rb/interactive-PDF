@@ -1,6 +1,7 @@
 export const icon = {
   logo: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
   upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   pin: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M15 3l6 6-2 1-3 3 .5 4.5L15 19l-4-4-5 5H5v-1l5-5-4-4 1.5-1.5L12 9l3-3z"/></svg>',
   chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
@@ -59,4 +60,25 @@ export function uploadWithProgress(url, form, headers, onProgress) {
     xhr.onerror = () => reject(new Error('Network error during upload'));
     xhr.send(form);
   });
+}
+
+// Picks the link a downloaded PDF's videos should open: newest public link, else newest private one.
+export function linkForDownload(links) {
+  const sorted = [...(links || [])].sort((a, b) => b.createdAt - a.createdAt);
+  return sorted.find((l) => l.type === 'public') || sorted[0] || null;
+}
+
+// Runs a PDF download with a progress message on the button.
+export async function withDownloadButton(btn, run) {
+  if (btn.disabled) return;
+  const html = btn.innerHTML;
+  btn.disabled = true;
+  const small = btn.classList.contains('icon-btn'); // icon-only button: show progress as a toast
+  const label = (t) => { if (small) toast(t); else btn.innerHTML = `${icon.download}${t}`; };
+  try {
+    label('Preparing…');
+    await run((done, total) => label(total ? `Preparing ${Math.min(done + 1, total)}/${total}…` : 'Preparing…'));
+  } catch (e) { toast(e.message || 'Could not create the PDF'); }
+  btn.innerHTML = html;
+  btn.disabled = false;
 }

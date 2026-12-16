@@ -20,6 +20,9 @@ Then open http://localhost:3000
 5. Viewers get a custom player: play/pause, seekable progress bar, speed (1x / 1.2x / 1.5x / 2x), full screen, and a circular countdown dial (top-left) showing seconds remaining.
 6. **Copy share link** → the dropdown lists your links; **Manage share links** creates **Public** (anyone with the link) or **Private** (password required) links.
 
+7. **Download PDF** (editor, shared view, or the home page card) creates a PDF anyone can open. Each video spot shows a frame of the video with a ▶ button and its length; clicking it opens that slide in the online player. Video can't play inside the PDF file itself in most readers (Chrome, Safari, Preview, phones), so the play spot links to the hosted player.
+8. The **home page** lists every PDF on the server when you run the app on your own computer (other browsers only see PDFs they uploaded).
+
 `sample.pdf` and `sample.mp4` are included for trying it out.
 
 ## Where things are

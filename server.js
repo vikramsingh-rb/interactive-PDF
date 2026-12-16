@@ -50,7 +50,12 @@ const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public'))); // includes /pdfjs (copied from pdfjs-dist)
 
-app.get('/api/status', (req, res) => res.json({ readOnly: READ_ONLY }));
+// "Owner" = someone using the app on the computer it runs on (and the disk is writable).
+// The owner sees and can edit every document; everyone else needs a document's edit key or a share link.
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const isOwner = (req) => !READ_ONLY && LOOPBACK.has(req.socket.remoteAddress) && !req.get('x-forwarded-for');
+
+app.get('/api/status', (req, res) => res.json({ readOnly: READ_ONLY, owner: isOwner(req) }));
 // On a read-only host, refuse changes with a clear message (viewing and password unlock still work).
 app.use('/api', (req, res, next) => {
   if (READ_ONLY && req.method !== 'GET' && !req.path.endsWith('/unlock'))
@@ -79,12 +84,22 @@ const upload = (field, exts, maxMb) => multer({
 function editor(req, res, next) {
   const doc = db.docs[req.params.id];
   const key = req.get('x-edit-key') || req.query.k;
-  if (!doc || key !== doc.editKey) return res.status(404).json({ error: 'Document not found' });
+  if (!doc || (key !== doc.editKey && !isOwner(req))) return res.status(404).json({ error: 'Document not found' });
   req.doc = doc;
   next();
 }
-const publicDoc = (doc) => ({ id: doc.id, name: doc.name, createdAt: doc.createdAt, overlays: doc.overlays });
+const publicDoc = (doc) => ({ id: doc.id, name: doc.name, createdAt: doc.createdAt, overlays: doc.overlays, pages: doc.pages || null, hasThumb: !!doc.hasThumb });
 const linkInfo = (l) => ({ token: l.token, type: l.type, label: l.label, createdAt: l.createdAt, url: `/v/${l.token}` });
+
+// All documents, newest first (owner only)
+app.get('/api/docs', (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ error: 'Only available on the computer running the app.' });
+  const docs = Object.values(db.docs).sort((a, b) => b.createdAt - a.createdAt).map((d) => ({
+    ...publicDoc(d), editKey: d.editKey,
+    links: Object.values(db.links).filter((l) => l.docId === d.id).sort((a, b) => b.createdAt - a.createdAt).map(linkInfo),
+  }));
+  res.json(docs);
+});
 
 app.post('/api/docs', upload('pdf', ['.pdf'], 100), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Please choose a PDF file.' });
@@ -104,6 +119,21 @@ app.get('/api/docs/:id', editor, (req, res) => {
 
 app.get('/api/docs/:id/pdf', editor, (req, res) => sendChunk(req, res, path.join(FILES, req.doc.id, 'document.pdf'), 'application/pdf'));
 app.get('/api/docs/:id/video/:file', editor, (req, res) => sendVideo(req, res, req.doc, req.params.file));
+
+// Small preview image of slide 1 for the home page (made in the browser, stored next to the PDF)
+app.get('/api/docs/:id/thumb', editor, (req, res) => {
+  if (!req.doc.hasThumb) return res.status(404).end();
+  res.sendFile(path.join(FILES, req.doc.id, 'thumb.jpg'));
+});
+app.post('/api/docs/:id/thumb', editor, express.raw({ type: 'image/jpeg', limit: '2mb' }), (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'No image' });
+  fs.writeFileSync(path.join(FILES, req.doc.id, 'thumb.jpg'), req.body);
+  req.doc.hasThumb = true;
+  const pages = parseInt(req.query.pages, 10);
+  if (pages > 0) req.doc.pages = pages;
+  save();
+  res.json({ ok: true });
+});
 
 // Add a video over a region of a page. Region is stored as fractions (0..1) of the page size.
 app.post('/api/docs/:id/overlays', editor, upload('video', ['.mp4', '.webm'], 500), (req, res) => {

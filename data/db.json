@@ -96,7 +96,9 @@
           "h": 0.4457215768518518,
           "mime": "video/webm"
         }
-      ]
+      ],
+      "hasThumb": true,
+      "pages": 18
     }
   },
   "links": {
