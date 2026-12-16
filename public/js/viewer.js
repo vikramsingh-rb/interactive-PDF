@@ -3,8 +3,6 @@ import { createPlayer } from '/js/player.js';
 import { icon, esc, editKeyFor } from '/js/common.js';
 
 const $ = (s) => document.querySelector(s);
-$('#prev').innerHTML = icon.left;
-$('#next').innerHTML = icon.right;
 
 const [, mode, ref] = location.pathname.split('/'); // /v/<token>  or  /preview/<docId>
 const isPreview = mode === 'preview';
@@ -63,7 +61,7 @@ function showGate(label, error = '') {
   };
 }
 
-let pages = [], overlays = [], current = 1, players = [];
+let pages = [], overlays = [], slides = [];
 
 async function open(doc) {
   $('#docName').textContent = doc.name + (isPreview ? ' — preview' : '');
@@ -72,62 +70,98 @@ async function open(doc) {
   $('#slideHost').innerHTML = '<p class="notice">Loading…</p>';
   const pdf = await loadPdf(src.pdf);
   for (let i = 1; i <= pdf.numPages; i++) pages.push(await pdf.getPage(i));
-  $('#prev').classList.remove('hidden');
-  $('#next').classList.remove('hidden');
+  build();
   const fromHash = parseInt(location.hash.slice(1), 10);
-  show(fromHash >= 1 && fromHash <= pages.length ? fromHash : 1);
+  if (fromHash > 1 && fromHash <= pages.length) slides[fromHash - 1].el.scrollIntoView({ block: 'start' });
+  updateCounter();
 }
 
-async function show(n) {
-  current = n;
-  history.replaceState(null, '', `#${n}`);
-  $('#count').textContent = `${n} / ${pages.length}`;
-  $('#prev').disabled = n === 1;
-  $('#next').disabled = n === pages.length;
-  players.forEach((p) => p.destroy());
-  players = [];
+// All slides are stacked vertically; scroll with mouse wheel, touchpad, keyboard or touch.
+// Each slide is drawn (and its videos created) only when it comes near the screen.
+function slideWidth(aspect) {
+  const availW = Math.min(document.documentElement.clientWidth - 32, 1400);
+  const availH = window.innerHeight - 56 - 32; // minus top bar and spacing
+  return Math.min(availW, availH * aspect);    // each slide fits on screen
+}
 
-  const page = pages[n - 1];
-  const stage = $('#vstage');
-  const cs = getComputedStyle(stage);
-  const maxW = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  const maxH = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-  const aspect = pageAspect(page);
-  const w = Math.min(maxW, maxH * aspect);
-  $('#slideHost').innerHTML = `<div class="slide" style="width:${w}px;height:${w / aspect}px"><canvas></canvas><div class="layer"></div></div>`;
-  const slide = $('#slideHost .slide');
-  const layer = slide.querySelector('.layer');
-  for (const ov of overlays.filter((o) => o.page === n)) {
+function build() {
+  const host = $('#slideHost');
+  host.innerHTML = '';
+  slides = pages.map((page, i) => {
+    const aspect = pageAspect(page);
     const el = document.createElement('div');
-    el.className = 'ov';
-    placeBox(el, ov);
-    layer.append(el);
-    players.push(createPlayer(el, src.video(ov.file), ov.mime));
-  }
-  await renderPage(page, slide.querySelector('canvas'), w);
+    el.className = 'slide';
+    el.dataset.n = i + 1;
+    el.innerHTML = '<canvas></canvas><div class="layer"></div>';
+    host.append(el);
+    return { page, aspect, el, players: null };
+  });
+  sizeSlides();
+  nearObserver.disconnect(); visibleObserver.disconnect();
+  slides.forEach((s) => { nearObserver.observe(s.el); visibleObserver.observe(s.el); });
 }
 
-const go = (d) => { const n = current + d; if (n >= 1 && n <= pages.length) show(n); };
-$('#prev').onclick = () => go(-1);
-$('#next').onclick = () => go(1);
-document.addEventListener('keydown', (e) => {
-  if (!pages.length || e.target.closest('input, .vp')) return;
-  if (['ArrowRight', 'ArrowDown', 'PageDown'].includes(e.key)) go(1);
-  if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) go(-1);
+function sizeSlides() {
+  for (const s of slides) {
+    s.w = slideWidth(s.aspect);
+    s.el.style.width = `${s.w}px`;
+    s.el.style.height = `${s.w / s.aspect}px`;
+    if (s.players) renderPage(s.page, s.el.querySelector('canvas'), s.w); // re-render sharp at new size
+  }
+}
+
+function activate(s) {
+  if (s.players) return;
+  const layer = s.el.querySelector('.layer');
+  const n = +s.el.dataset.n;
+  s.players = overlays.filter((o) => o.page === n).map((ov) => {
+    const box = document.createElement('div');
+    box.className = 'ov';
+    placeBox(box, ov);
+    layer.append(box);
+    return createPlayer(box, src.video(ov.file), ov.mime);
+  });
+  renderPage(s.page, s.el.querySelector('canvas'), s.w);
+}
+const bySlide = (el) => slides[+el.dataset.n - 1];
+
+// Draw slides shortly before they scroll into view
+const nearObserver = new IntersectionObserver((entries) => {
+  entries.forEach((e) => e.isIntersecting && activate(bySlide(e.target)));
+}, { rootMargin: '100% 0px' });
+// Pause videos once their slide has scrolled off screen
+const visibleObserver = new IntersectionObserver((entries) => {
+  entries.forEach((e) => !e.isIntersecting && bySlide(e.target).players?.forEach((p) => p.pause()));
 });
-// Swipe between slides on phones (ignore swipes that start on a video)
-let touchX = null;
-$('#vstage').addEventListener('touchstart', (e) => { touchX = e.target.closest('.vp') ? null : e.touches[0].clientX; }, { passive: true });
-$('#vstage').addEventListener('touchend', (e) => {
-  if (touchX === null) return;
-  const dx = e.changedTouches[0].clientX - touchX;
-  if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1);
-  touchX = null;
-});
+
+// Page counter: the slide closest to the middle of the screen
+let ticking = false;
+function updateCounter() {
+  ticking = false;
+  if (!slides.length) return;
+  const mid = window.innerHeight / 2;
+  let best = slides[0], bestDist = Infinity;
+  for (const s of slides) {
+    const r = s.el.getBoundingClientRect();
+    const d = r.top <= mid && r.bottom >= mid ? 0 : Math.min(Math.abs(r.top - mid), Math.abs(r.bottom - mid));
+    if (d < bestDist) { best = s; bestDist = d; }
+  }
+  const n = best.el.dataset.n;
+  $('#count').textContent = `${n} / ${slides.length}`;
+  if (location.hash !== `#${n}`) history.replaceState(null, '', `#${n}`);
+}
+window.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(updateCounter); } }, { passive: true });
+
 let rt;
 window.addEventListener('resize', () => {
-  if (document.fullscreenElement || document.webkitFullscreenElement) return; // don't rebuild while a video is fullscreen
-  clearTimeout(rt); rt = setTimeout(() => pages.length && show(current), 200);
+  if (document.fullscreenElement || document.webkitFullscreenElement) return; // don't resize while a video is fullscreen
+  clearTimeout(rt);
+  rt = setTimeout(() => {
+    if (!slides.length) return;
+    const current = +location.hash.slice(1) || 1;
+    sizeSlides();
+    slides[current - 1]?.el.scrollIntoView({ block: 'start' });
+  }, 200);
 });
 
 start().catch((e) => notice(e.message));
