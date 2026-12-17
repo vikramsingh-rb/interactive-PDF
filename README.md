@@ -43,6 +43,12 @@ Then open http://localhost:3000
 
 `data/` holds the edited document exactly as it was saved (the PDF, its 9 videos and their positions in `data/db.json`, plus its share link). Run `npm install && npm start` and it loads as it was edited. `data/secret` is not stored in git; a new one is created on first run, so viewers of private links just enter the password again.
 
+## Publishing (so links work when your computer is off)
+
+Everything you make is saved on your computer first. Click **Publish** (editor top bar, or the bar on the home page) to upload every PDF, video and link to GitHub; the live site (set in `site.config.json`) redeploys from GitHub in about a minute. The home page shows whether anything is still unpublished.
+
+Share links and downloaded PDFs always point to the live site address from `site.config.json`, never to `localhost`.
+
 ## Hosting on Vercel
 
 Vercel's servers can't save files, so the online copy is **view-only**: share links, the viewer and password-protected links work, but uploading or editing is refused with a message. To change the document, edit on your computer (`npm start`), commit the updated `data/` folder and push; Vercel redeploys automatically.

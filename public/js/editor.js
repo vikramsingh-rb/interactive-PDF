@@ -1,6 +1,6 @@
 import { loadPdf, renderPage, pageAspect, findImages, placeBox, saveThumbnail } from '/js/slides.js';
 import { createPlayer, pauseAll } from '/js/player.js';
-import { icon, esc, toast, copyText, rememberDoc, editKeyFor, uploadWithProgress, linkForDownload, withDownloadButton } from '/js/common.js';
+import { icon, esc, toast, copyText, rememberDoc, editKeyFor, uploadWithProgress, linkForDownload, withDownloadButton, siteOrigin, appStatus, isLocal, publishStatus, publish } from '/js/common.js';
 import { buildInteractivePdf, saveFile, pdfFileName } from '/js/export.js';
 
 const $ = (s) => document.querySelector(s);
@@ -105,6 +105,7 @@ function drawLayer(layer, n) {
       await api(`/api/docs/${docId}/overlays/${ov.id}`, { method: 'DELETE' });
       doc.overlays = doc.overlays.filter((o) => o.id !== ov.id);
       drawLayer(layer, n); updateBadges(); toast('Video removed');
+      document.dispatchEvent(new Event('ipdf:changed'));
     };
     layer.append(el);
     players.push(createPlayer(ph, videoUrl(ov), ov.mime));
@@ -142,6 +143,7 @@ $('#videoInput').onchange = async (e) => {
     doc.overlays = doc.overlays.filter((o) => !(o.page === ov.page && sameBox(o, ov)));
     doc.overlays.push(ov);
     toast('Video added');
+    document.dispatchEvent(new Event('ipdf:changed'));
   } catch (err) { toast(err.message); }
   if (current === page) drawLayer(document.querySelector('.slide .layer'), page);
   updateBadges();
@@ -203,9 +205,10 @@ $('#downloadBtn').onclick = () => {
     return openModal();
   }
   withDownloadButton($('#downloadBtn'), async (progress) => {
+    const origin = await siteOrigin();
     const bytes = await buildInteractivePdf({
       pdf, overlays: doc.overlays, videoUrl, onProgress: progress,
-      linkFor: (n) => `${location.origin}${link.url}#${n}`,
+      linkFor: (n) => `${origin}${link.url}#${n}`,
     });
     saveFile(bytes, pdfFileName(doc.name));
     toast('PDF downloaded');
@@ -213,11 +216,12 @@ $('#downloadBtn').onclick = () => {
 };
 
 // ---------- share links ----------
-const fullUrl = (l) => location.origin + l.url;
+const fullUrl = async (l) => (await siteOrigin()) + l.url;
 const sorted = () => [...doc.links].sort((a, b) => b.createdAt - a.createdAt);
 async function copyLink(l) {
-  await copyText(fullUrl(l));
-  toast(l.type === 'private' ? 'Private link copied — share the password separately' : 'Link copied');
+  await copyText(await fullUrl(l));
+  const note = isLocal() && unpublishedCount ? '. Click Publish so it works for others' : '';
+  toast((l.type === 'private' ? 'Private link copied — share the password separately' : 'Link copied') + note);
 }
 
 $('#copyBtn').onclick = () => {
@@ -272,6 +276,7 @@ $('#linkForm').onsubmit = async (e) => {
     $('#pwField').classList.add('hidden');
     renderLinks();
     copyLink(link);
+    document.dispatchEvent(new Event('ipdf:changed'));
   } catch (err) { $('#lErr').textContent = err.message; $('#lErr').classList.remove('hidden'); }
 };
 
@@ -299,6 +304,7 @@ $('#linkList').onclick = async (e) => {
     doc.links = doc.links.filter((x) => x.token !== l.token);
     renderLinks();
     toast('Link deleted');
+    document.dispatchEvent(new Event('ipdf:changed'));
   }
 };
 
@@ -320,3 +326,29 @@ async function init() {
   }
 }
 init();
+
+// ---------- publish (on the computer running the app) ----------
+let unpublishedCount = 0;
+async function refreshPublish() {
+  if (!(await appStatus()).owner) return;
+  const btn = $('#publishBtn');
+  btn.classList.remove('hidden');
+  const st = await publishStatus().catch(() => null);
+  unpublishedCount = st ? st.changedFiles + st.unpushedCommits : 0;
+  btn.classList.toggle('attention', unpublishedCount > 0);
+  btn.title = unpublishedCount ? 'You have changes that are not online yet: click to publish them' : 'Everything is published';
+}
+$('#publishBtn').onclick = async () => {
+  const btn = $('#publishBtn');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.innerHTML = `${icon.upload}Publishing…`;
+  try { await publish(); toast('Published. Your live site updates in about a minute'); }
+  catch (e) { toast(e.message); }
+  btn.innerHTML = `${icon.upload}Publish`;
+  btn.disabled = false;
+  refreshPublish();
+};
+refreshPublish();
+// re-check after anything that changes saved data
+for (const ev of ['ipdf:changed']) document.addEventListener(ev, () => setTimeout(refreshPublish, 300));

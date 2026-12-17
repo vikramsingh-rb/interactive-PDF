@@ -1,4 +1,4 @@
-import { icon, esc, toast, copyText, myDocs, rememberDoc, uploadWithProgress, linkForDownload, withDownloadButton } from '/js/common.js';
+import { icon, esc, toast, copyText, myDocs, rememberDoc, uploadWithProgress, linkForDownload, withDownloadButton, siteOrigin, publishStatus, publish } from '/js/common.js';
 
 const $ = (s) => document.querySelector(s);
 $('#logo').innerHTML = icon.logo;
@@ -46,6 +46,7 @@ async function loadDocs() {
     docs = (await Promise.all(mine.map((d) => fetch(`/api/docs/${d.id}`, { headers: keyHeader(d) })
       .then((r) => (r.ok ? r.json() : null)).then((x) => x && { ...x, editKey: d.editKey }).catch(() => null)))).filter(Boolean);
   }
+  if (status.owner) renderPublishBar(status.publicUrl);
   docs.forEach((d) => rememberDoc({ id: d.id, editKey: d.editKey, name: d.name, createdAt: d.createdAt }));
   render();
   makeMissingThumbs();
@@ -90,7 +91,7 @@ $('#docGrid').onclick = async (e) => {
   const d = docs.find((x) => x.id === b.closest('.doc-card').dataset.id);
   const link = linkForDownload(d.links);
   if (b.dataset.a === 'copy') {
-    await copyText(location.origin + link.url);
+    await copyText((await siteOrigin()) + link.url);
     toast(link.type === 'private' ? 'Private link copied — share the password separately' : 'Link copied');
   }
   if (b.dataset.a === 'download') {
@@ -99,13 +100,14 @@ $('#docGrid').onclick = async (e) => {
       return setTimeout(() => (location.href = `/edit/${d.id}`), 1200);
     }
     withDownloadButton(b, async (progress) => {
+      const origin = await siteOrigin();
       const [{ loadPdf }, { buildInteractivePdf, saveFile, pdfFileName }] = await Promise.all([import('/js/slides.js'), import('/js/export.js')]);
       const k = encodeURIComponent(d.editKey || '');
       const pdf = await loadPdf(`/api/docs/${d.id}/pdf?k=${k}`);
       const bytes = await buildInteractivePdf({
         pdf, overlays: d.overlays, onProgress: progress,
         videoUrl: (f) => `/api/docs/${d.id}/video/${f}?k=${k}`,
-        linkFor: (n) => `${location.origin}${link.url}#${n}`,
+        linkFor: (n) => `${origin}${link.url}#${n}`,
       });
       saveFile(bytes, pdfFileName(d.name));
       toast('PDF downloaded');
@@ -127,6 +129,39 @@ async function makeMissingThumbs() {
       render();
     } catch { /* keep the placeholder */ }
   }
+}
+
+// ---------- publish bar: are all PDFs and videos on GitHub / the live site? ----------
+async function renderPublishBar(publicUrl, state) {
+  const bar = $('#publishBar');
+  bar.classList.remove('hidden');
+  const live = publicUrl ? `<a href="${publicUrl}" target="_blank">${publicUrl.replace(/^https?:\/\//, '')}</a>` : 'your live site';
+  if (!state) {
+    bar.className = 'publish-bar';
+    bar.innerHTML = '<span>Checking your live site…</span>';
+    state = await publishStatus().catch(() => null);
+    if (!state) return bar.classList.add('hidden');
+  }
+  const pending = state.changedFiles + state.unpushedCommits;
+  bar.className = `publish-bar ${pending ? 'pending' : 'ok'}`;
+  bar.innerHTML = pending
+    ? `<span class="dot"></span><span><b>Not online yet:</b> you have changes that only exist on this computer. Publish to upload every PDF, video and link to GitHub and ${live} (updates in about a minute).</span>
+       <button class="btn primary sm" id="publishBtn">${icon.upload}Publish</button>`
+    : `<span class="dot"></span><span><b>All published.</b> Every PDF and video is on GitHub and ${live}, so links work even when this computer is off.</span>`;
+  $('#publishBtn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.innerHTML = `${icon.upload}Publishing…`;
+    try {
+      const after = await publish();
+      toast('Published. Your live site updates in about a minute');
+      renderPublishBar(publicUrl, after);
+    } catch (err) {
+      toast(err.message);
+      btn.disabled = false;
+      btn.innerHTML = `${icon.upload}Try again`;
+    }
+  });
 }
 
 // ---------- view-only site (e.g. Vercel): list every shared PDF ----------
@@ -164,15 +199,16 @@ async function loadShared() {
     const b = e.target.closest('button[data-a]');
     if (!b) return;
     const d = shared[+b.closest('.doc-card').dataset.i];
-    if (b.dataset.a === 'copy') { await copyText(location.origin + d.link.url); toast('Link copied'); }
+    if (b.dataset.a === 'copy') { await copyText((await siteOrigin()) + d.link.url); toast('Link copied'); }
     if (b.dataset.a === 'download') withDownloadButton(b, async (progress) => {
+      const origin = await siteOrigin();
       const [{ loadPdf }, { buildInteractivePdf, saveFile, pdfFileName }] = await Promise.all([import('/js/slides.js'), import('/js/export.js')]);
       const api = `/api/view/${d.link.token}`;
       const info = await fetch(api).then((r) => r.json());
       const pdf = await loadPdf(`${api}/pdf`);
       const bytes = await buildInteractivePdf({
         pdf, overlays: info.overlays, onProgress: progress,
-        videoUrl: (f) => `${api}/video/${f}`, linkFor: (n) => `${location.origin}${d.link.url}#${n}`,
+        videoUrl: (f) => `${api}/video/${f}`, linkFor: (n) => `${origin}${d.link.url}#${n}`,
       });
       saveFile(bytes, pdfFileName(d.name));
       toast('PDF downloaded');

@@ -55,7 +55,43 @@ app.use(express.static(path.join(__dirname, 'public'))); // includes /pdfjs (cop
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const isOwner = (req) => !READ_ONLY && LOOPBACK.has(req.socket.remoteAddress) && !req.get('x-forwarded-for');
 
-app.get('/api/status', (req, res) => res.json({ readOnly: READ_ONLY, owner: isOwner(req) }));
+// Address of the live (hosted) site. Every share link and downloaded-PDF link uses it, so links
+// never point at "localhost" (which only works on the computer running the app).
+let PUBLIC_URL = process.env.PUBLIC_URL || '';
+try { PUBLIC_URL ||= JSON.parse(fs.readFileSync(path.join(__dirname, 'site.config.json'), 'utf8')).publicUrl || ''; } catch {}
+PUBLIC_URL = PUBLIC_URL.replace(/\/+$/, '');
+
+app.get('/api/status', (req, res) => res.json({ readOnly: READ_ONLY, owner: isOwner(req), publicUrl: PUBLIC_URL }));
+
+// ---------- publish: put every PDF, video and link on GitHub (the live site redeploys from it) ----------
+const { execFile } = require('child_process');
+const git = (args) => new Promise((resolve, reject) => execFile('git', args, {
+  cwd: __dirname, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 10 * 60 * 1000, maxBuffer: 10 * 1024 * 1024,
+}, (err, stdout, stderr) => (err ? reject(new Error((stderr || stdout || err.message).trim())) : resolve(stdout.trim()))));
+const unpublished = async () => {
+  const changed = (await git(['status', '--porcelain', '--', 'data'])).split('\n').filter(Boolean).length;
+  await git(['fetch', '-q', 'origin']).catch(() => {});
+  const ahead = parseInt(await git(['rev-list', '--count', '@{u}..HEAD']).catch(() => '0'), 10) || 0;
+  return { changedFiles: changed, unpushedCommits: ahead };
+};
+app.get('/api/publish', async (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ error: 'Only available on the computer running the app.' });
+  try { res.json(await unpublished()); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/publish', async (req, res) => {
+  if (!isOwner(req)) return res.status(403).json({ error: 'Only available on the computer running the app.' });
+  try {
+    await git(['add', '--', 'data']);
+    const staged = await git(['diff', '--cached', '--name-only']);
+    if (staged) await git(['commit', '-m', `Update PDFs and videos (${new Date().toISOString().slice(0, 16).replace('T', ' ')})`]);
+    await git(['push', 'origin', 'HEAD']);
+    res.json({ ok: true, ...(await unpublished()) });
+  } catch (e) {
+    res.status(500).json({ error: /could not read Username|Authentication failed|403|denied/i.test(e.message)
+      ? 'GitHub refused the upload: sign in to GitHub on this Mac (run "git push origin main" in Terminal once), then try again.'
+      : `Publishing failed: ${e.message.split('\n').slice(-2).join(' ')}` });
+  }
+});
 // On a read-only host, refuse changes with a clear message (viewing and password unlock still work).
 app.use('/api', (req, res, next) => {
   if (READ_ONLY && req.method !== 'GET' && !req.path.endsWith('/unlock'))

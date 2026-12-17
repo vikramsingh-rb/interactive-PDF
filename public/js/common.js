@@ -82,3 +82,21 @@ export async function withDownloadButton(btn, run) {
   btn.innerHTML = html;
   btn.disabled = false;
 }
+
+// Address of the live site (from site.config.json). Links always use it, never "localhost".
+let statusP;
+export const appStatus = () => (statusP ??= fetch('/api/status').then((r) => r.json()).catch(() => ({})));
+export const siteOrigin = async () => ((await appStatus()).publicUrl || location.origin).replace(/\/+$/, '');
+export const isLocal = () => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+
+// ---------- Publish (only on the computer running the app) ----------
+export async function publishStatus() {
+  const r = await fetch('/api/publish');
+  return r.ok ? r.json() : null;
+}
+export async function publish() {
+  const r = await fetch('/api/publish', { method: 'POST' });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || 'Publishing failed');
+  return body;
+}

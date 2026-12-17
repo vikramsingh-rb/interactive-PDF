@@ -1,6 +1,6 @@
 import { loadPdf, renderPage, pageAspect, placeBox } from '/js/slides.js';
 import { createPlayer } from '/js/player.js';
-import { icon, esc, editKeyFor, toast, linkForDownload, withDownloadButton } from '/js/common.js';
+import { icon, esc, editKeyFor, toast, linkForDownload, withDownloadButton, siteOrigin } from '/js/common.js';
 import { buildInteractivePdf, saveFile, pdfFileName } from '/js/export.js';
 
 const $ = (s) => document.querySelector(s);
@@ -170,8 +170,9 @@ window.addEventListener('resize', () => {
 
 // Download a PDF whose video spots open this document's online player
 $('#downloadBtn').onclick = () => withDownloadButton($('#downloadBtn'), async (progress) => {
-  const base = isPreview ? (linkForDownload(docInfo.links) && location.origin + linkForDownload(docInfo.links).url)
-    : location.origin + location.pathname;
+  const origin = await siteOrigin();
+  const base = isPreview ? (linkForDownload(docInfo.links) && origin + linkForDownload(docInfo.links).url)
+    : origin + location.pathname;
   const bytes = await buildInteractivePdf({
     pdf, overlays, videoUrl: src.video, onProgress: progress, linkFor: (n) => (base ? `${base}#${n}` : null),
   });
